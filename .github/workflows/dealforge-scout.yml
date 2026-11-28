@@ -1,0 +1,51 @@
+name: DealForge Scout
+
+on:
+  schedule:
+    # Run off the hour to reduce GitHub Actions scheduling contention.
+    - cron: "17 * * * *"
+  workflow_dispatch:
+    inputs:
+      trigger:
+        description: Scan mode
+        type: choice
+        required: true
+        default: manual
+        options:
+          - manual
+          - scheduled
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dealforge-scout-scans
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Report missing database configuration
+        if: ${{ env.SUPABASE_URL == '' || (env.SUPABASE_SECRET_KEY == '' && env.SUPABASE_SERVICE_ROLE_KEY == '') }}
+        run: echo "Scout scan skipped. Configure SUPABASE_URL and SUPABASE_SECRET_KEY (or SUPABASE_SERVICE_ROLE_KEY) as repository Actions secrets and apply the Scout database migration."
+      - name: Run scheduled Scout scan
+        if: ${{ github.event_name == 'schedule' && env.SUPABASE_URL != '' && (env.SUPABASE_SECRET_KEY != '' || env.SUPABASE_SERVICE_ROLE_KEY != '') }}
+        run: node scripts/scout/runner.mjs
+      - name: Run manually dispatched scan
+        if: ${{ github.event_name == 'workflow_dispatch' && env.SUPABASE_URL != '' && (env.SUPABASE_SECRET_KEY != '' || env.SUPABASE_SERVICE_ROLE_KEY != '') }}
+        env:
+          SCOUT_TRIGGER: ${{ inputs.trigger }}
+        run: if [ "$SCOUT_TRIGGER" = "manual" ]; then node scripts/scout/runner.mjs --manual; else node scripts/scout/runner.mjs; fi
